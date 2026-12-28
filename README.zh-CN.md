@@ -5,35 +5,47 @@
 [![AAAI 2026](https://img.shields.io/badge/AAAI-2026-blue.svg)]()
 [![arXiv](https://img.shields.io/badge/arXiv-2511.12135-b31b1b.svg)](https://arxiv.org/abs/2511.12135)
 
-**附录**：[附录](assets/Appendix.pdf)
+**附录**：[Appendix.pdf](assets/Appendix.pdf)（LaTeX 源码：[Appendix.tex](assets/Appendix.tex)）
 
 ---
 
-### 摘要
+## 摘要
 
-将分子序列表示（如SMILES）与文本描述对齐，对于药物发现、材料设计和化学文献自动分析等应用至关重要。现有的方法通常将分子描述（molecule-to-text）和基于文本的分子设计（text-to-molecule）视为独立任务，这导致了三个关键限制：
+将分子序列表示（如 SMILES）与文本描述对齐，对于药物发现、材料设计和化学文献自动分析等应用至关重要。现有方法通常将分子描述生成（molecule-to-text）和基于文本的分子设计（text-to-molecule）视为彼此独立的任务，导致三个关键局限：
 
-1. **错误的指标：** 传统的指标（如BLEU）优先考虑语言流畅性，而忽视了化学的准确性 [cite: 9]。
-2. **低质量的数据集：** 训练数据经常包含化学上模糊或不完整的描述。
-3. **缺乏双向映射：** 对生成方向的独立优化导致了双向的不一致性。
+1. **指标失配（Wrong Metric）：** 传统的文本指标（如 BLEU）侧重于语言流畅度而非化学结构准确性。
+2. **低质量数据（Low-quality Dataset）：** 现有分子-文本数据集常包含化学上模糊或不完整的描述。
+3. **缺乏双向映射（Lack of Bidirectional Mapping）：** 对两个生成方向独立优化会导致双向语义不一致。
 
-为了解决这些问题，我们提出了 **RTMol**，这是一个双向对齐框架，通过自监督的**轮转学习（round-trip learning）**来统一分子描述和文本到SMILES的生成 。实验表明，RTMol 在各种 LLM 上的双向对齐性能提升高达 **47%**。
+针对上述问题，我们提出了 **RTMol**，一种基于自监督**轮转强化学习（Round-Trip Reinforcement Learning, GRPO）**的双向分子-文本对齐框架。通过让单一模型同时担任 **Captioner**（分子→文本）与 **Generator**（文本→分子），并以冻结 Generator 重建分子的化学指纹相似度作为可验证奖励，RTMol 无需人工参考文本即可显著提升双向分子-文本对齐能力。
 
-### 框架：轮转对齐（Round-Trip Alignment）
+## 框架：轮转对齐（Round-Trip Alignment）
 
-RTMol 的核心思想是利用一个单一的 LLM 充当两个互补的角色：**Captioner**（描述生成器）和 **Generator**（分子生成器）。我们通过一个轮转训练过程来强制实现一致性：
+RTMol 利用统一模型同时承担 **Captioner** 和 **Generator** 两个互补角色，通过交替的两阶段 GRPO 轮转训练强化双向化学一致性：
 
 ![RTMol 框架图](assets/framework.png)
 
-### 代码
+## 代码与复现指南
 
-**即将推出 (Coming Soon)**
+详见 [src/usage.md](src/usage.md)，涵盖：
 
-我们正在整理和注释代码库，并将很快发布。敬请期待！
+- 解码器大语言模型（`ChemDFM-v1.5-8B`、`Qwen3-8B`）基于 VERL + vLLM 的端到端多轮闭环训练（`src/run_roundtrip.sh`）；
+- 编码器-解码器模型（`ChemT5-0.2B`）的 PyTorch GRPO 轮转训练（`src/train_chemt5_rtmol.py`）；
+- 外部无泄漏基准构建（`src/data_preprocess/prepare_external_datasets.py`）与统一评测脚本（`src/valid_final.py`）；
+- 消融实验支持（`RTMOL_REWARD_TYPE=chem | text | unidirectional`）。
 
-### 如何引用
+## 如何引用
 
-如果您在研究中发现我们的工作有用，请引用我们的论文：
+如果您在研究中使用了本工作，请引用我们的论文：
 
 ```bibtex
-@inproceedings{}
+@misc{chen2025rtmolrethinkingmoleculetextalignment,
+      title={RTMol: Rethinking Molecule-text Alignment in a Round-trip View},
+      author={Letian Chen and Runhan Shi and Gufeng Yu and Yang Yang},
+      year={2025},
+      eprint={2511.12135},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/2511.12135},
+}
+```

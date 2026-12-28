@@ -61,16 +61,17 @@ def load_and_format_smiles_data(file_path: str) -> Dataset:
         raise
     
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Preprocess ChEBI-20 TSVs for molecule-to-text round-trip GRPO.")
+    parser.add_argument("--data_dir", required=True, help="Directory containing train.txt, validation.txt, test.txt")
     parser.add_argument("--local_dir", default="./data/molcap")
     parser.add_argument("--hdfs_dir", default=None)
 
     args = parser.parse_args()
 
-    data_source_path = "/inspire/hdd/ws-f4d69b29-e0a5-44e6-bd92-acf4de9990f0/public-project/chenletian-240108120062/rl_project/"
-    train_dataset = load_and_format_smiles_data(os.path.join(data_source_path,'train.txt'))
-    valid_dataset = load_and_format_smiles_data(os.path.join(data_source_path,'validation.txt'))
-    test_dataset = load_and_format_smiles_data(os.path.join(data_source_path,'test.txt')) # Load test set if needed later
+    data_source_path = args.data_dir
+    train_dataset = load_and_format_smiles_data(os.path.join(data_source_path, 'train.txt'))
+    valid_dataset = load_and_format_smiles_data(os.path.join(data_source_path, 'validation.txt'))
+    test_dataset = load_and_format_smiles_data(os.path.join(data_source_path, 'test.txt'))
 
     # add a row to each data item that represents a unique id
     def make_map_fn(split):
@@ -108,6 +109,7 @@ if __name__ == "__main__":
 
     local_dir = args.local_dir
     hdfs_dir = args.hdfs_dir
+    os.makedirs(local_dir, exist_ok=True)
 
     train_dataset.to_parquet(os.path.join(local_dir, "train.parquet"))
     test_dataset.to_parquet(os.path.join(local_dir, "test.parquet"))
