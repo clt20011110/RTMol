@@ -24,17 +24,19 @@ NLTK_DATA_DIR="${NLTK_DATA_DIR:-${WORK_DIR}/nltk_data}"
 
 ROUNDS="${ROUNDS:-2}"
 PHASE1_SIZE="${PHASE1_SIZE:-1920}"   # 30 steps @ batch 64
-PHASE2_SIZE="${PHASE2_SIZE:-2560}"   # 40 steps @ batch 64 (75% molcap + 25% chebi replay)
-REPLAY_RATIO="${REPLAY_RATIO:-0.25}"
+PHASE2_SIZE="${PHASE2_SIZE:-2560}"   # 40 steps @ batch 64
+REPLAY_RATIO="${REPLAY_RATIO:-0.35}"
 TRAIN_BS="${TRAIN_BS:-64}"
 MINI_BS="${MINI_BS:-32}"
 ROLLOUT_N="${ROLLOUT_N:-16}"
 LR="${LR:-1e-6}"
-KL_COEF="${KL_COEF:-0.01}"
+KL_COEF="${KL_COEF:-0.005}"
+SEED="${SEED:-42}"
 GEN_PORT="${GEN_PORT:-8001}"
 PROMPT_MODE="${PROMPT_MODE:-human_assistant}"   # human_assistant (ChemDFM) | qwen3_nothink (Qwen3)
 RTMOL_REWARD_TYPE="${RTMOL_REWARD_TYPE:-chem}"  # chem (RTMol) | text (Table 4 text. with RT) | unidirectional (Table 4 without RT)
 SKIP_VAL500="${SKIP_VAL500:-0}"
+EVAL_INTERMEDIATE="${EVAL_INTERMEDIATE:-0}"     # Keep test set untouched until training completes
 export RTMOL_REWARD_TYPE
 
 export PYTHONPATH="${VERL_ROOT}:${RTMOL_SRC}:${PYTHONPATH:-}"
@@ -143,7 +145,7 @@ merge_latest_fsdp() {
 
     local latest_step
     latest_step=$(ls -d "${run_ckpt_dir}"/global_step_*/actor 2>/dev/null | \
-        sed -E 's|.*/global_step_([0-9]+)/actor|\1|' | sort -nr | head -n1)
+        sed -E 's|.*/global_step_([0-9]+)/actor|\1|' | sort -nr | awk 'NR==1{print $1}')
     if [[ -z "${latest_step}" ]]; then
         echo "❌ No global_step_*/actor found under ${run_ckpt_dir}"
         exit 1
@@ -196,6 +198,7 @@ echo ">>> [Step 0] Preparing zero-leakage datasets and ${PROMPT_MODE}-aligned ba
     --phase1_size "${PHASE1_SIZE}" \
     --phase2_size "${PHASE2_SIZE}" \
     --replay_ratio "${REPLAY_RATIO}" \
+    --seed "${SEED}" \
     --prompt_mode "${PROMPT_MODE}" \
     --align_chemdfm_src "${BASE_MODEL_RAW}" \
     --align_chemdfm_dst "${ALIGNED_BASE}"
@@ -209,7 +212,7 @@ fi
 
 # Auto-detect GPU topology & VRAM (supports 2x H100 80GB with sleep-mode, 2x H200 141GB, or 4+ GPUs)
 TOTAL_GPUS=$(nvidia-smi --list-gpus | wc -l | tr -d ' ')
-GPU_MEM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1 | tr -d ' ')
+GPU_MEM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | awk 'NR==1{print $1}')
 echo ">>> Detected ${TOTAL_GPUS} GPUs (${GPU_MEM_MB} MiB/GPU) on host"
 if [[ "${TOTAL_GPUS}" -ge 4 ]]; then
     P1_CUDA_DEVS="0,1,2,3"
@@ -263,7 +266,7 @@ for r in $(seq 1 "${ROUNDS}"); do
             hydra.output_subdir=null \
             algorithm.adv_estimator=grpo \
             data.train_files="${DATA_DIR}/phase1_round${r}.parquet" \
-            data.val_files="${DATA_DIR}/chebi_val_100.parquet" \
+            data.val_files="${DATA_DIR}/chebi_dev_100.parquet" \
             data.train_batch_size="${TRAIN_BS}" \
             data.max_prompt_length=512 \
             data.max_response_length=256 \
@@ -309,7 +312,9 @@ for r in $(seq 1 "${ROUNDS}"); do
         merge_latest_fsdp "${P1_CKPT}" "${ALIGNED_BASE}" "${P1_HF}"
     fi
     CURRENT_MODEL="${P1_HF}"
-    [[ -f "${RES_DIR}/round${r}_phase1_chebi100.json" ]] || eval_checkpoint "round${r}_phase1_chebi100" "${CURRENT_MODEL}" "${TEST_TSV}"
+    if [[ "${EVAL_INTERMEDIATE}" == "1" ]]; then
+        [[ -f "${RES_DIR}/round${r}_phase1_chebi100.json" ]] || eval_checkpoint "round${r}_phase1_chebi100" "${CURRENT_MODEL}" "${TEST_TSV}"
+    fi
 
     # --- Phase 2: Joint Round-Trip Captioner + Replay GRPO ---
     P2_CKPT="${CKPT_DIR}/r${r}_phase2"
@@ -334,7 +339,7 @@ for r in $(seq 1 "${ROUNDS}"); do
             hydra.output_subdir=null \
             algorithm.adv_estimator=grpo \
             data.train_files="${DATA_DIR}/phase2_round${r}.parquet" \
-            data.val_files="${DATA_DIR}/molcap_val_100.parquet" \
+            data.val_files="${DATA_DIR}/molcap_dev_100.parquet" \
             data.train_batch_size="${TRAIN_BS}" \
             data.max_prompt_length=512 \
             data.max_response_length=256 \
@@ -381,11 +386,13 @@ for r in $(seq 1 "${ROUNDS}"); do
         merge_latest_fsdp "${P2_CKPT}" "${ALIGNED_BASE}" "${P2_HF}"
     fi
     CURRENT_MODEL="${P2_HF}"
-    [[ -f "${RES_DIR}/round${r}_phase2_chebi100.json" ]] || eval_checkpoint "round${r}_phase2_chebi100" "${CURRENT_MODEL}" "${TEST_TSV}"
+    if [[ "${EVAL_INTERMEDIATE}" == "1" || "${r}" == "${ROUNDS}" ]]; then
+        [[ -f "${RES_DIR}/round${r}_phase2_chebi100.json" ]] || eval_checkpoint "round${r}_phase2_chebi100" "${CURRENT_MODEL}" "${TEST_TSV}"
+    fi
 done
 
 # Final held-out ChEBI-val-500 evaluation
 if [[ "${SKIP_VAL500}" != "1" ]]; then
-    eval_checkpoint "final_val500" "${CURRENT_MODEL}" "${DATA_DIR}/chebi_val_500.tsv"
+    [[ -f "${RES_DIR}/final_val500.json" ]] || eval_checkpoint "final_val500" "${CURRENT_MODEL}" "${DATA_DIR}/chebi_val_500.tsv"
 fi
 echo -e "\n✅ RTMol v2 full multi-round training & evaluation complete! Results in ${RES_DIR}"

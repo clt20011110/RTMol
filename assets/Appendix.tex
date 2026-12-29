@@ -91,8 +91,21 @@ Setting $\alpha := L$ and $C := -H_{\max}$ (which is strictly independent of bot
   \label{eq:mi_rt_bound}
 \end{equation}
 
+\paragraph{Extension to Deterministic Greedy Decoding.}
+In practice, Phase~2 evaluates the frozen Generator via deterministic greedy decoding $\hat{x}(y) = \arg\max_{x'' \in \mathcal{X}} q_\phi(x'' \mid y)$ to eliminate sampling variance. Because the mode log-probability always upper-bounds the expected log-probability,
+\begin{equation}
+  \log q_\phi(\hat{x}(y) \mid y) = \max_{x'' \in \mathcal{X}} \log q_\phi(x'' \mid y) \ge \mathbb{E}_{q_\phi(x' \mid y)}[\log q_\phi(x' \mid y)] = -H(q_\phi(\cdot \mid y)) \ge -H_{\max}.
+  \label{eq:greedy_mode}
+\end{equation}
+Combining Eq.~\eqref{eq:pointwise} (evaluated at $x' = \hat{x}(y)$) with Eq.~\eqref{eq:greedy_mode} directly gives $\log q_\phi(x \mid y) \ge -L\,d(x, \hat{x}(y)) - H_{\max}$, and therefore the exact same mutual information lower bound holds for greedy decoding:
+\begin{equation}
+  I(X, Y; \theta) \ge H(X) - H_{\max} - \alpha + \alpha\,\mathbb{E}_{p(x)\,p_\theta(y \mid x)}\!\left[S(x, \hat{x}(y))\right],
+  \label{eq:mi_greedy_bound}
+\end{equation}
+where $S(x, \hat{x}) = \frac{1}{4}\bigl(\mathrm{MACCS} + \mathrm{RDK} + \mathrm{Morgan}_{r=3} + \mathbb{I}[\mathrm{exact}]\bigr) \in [0, 1]$ (and $0$ if $\hat{x}$ is not a valid single-token SMILES) matches the exact normalized chemical reward implemented in training.
+
 \paragraph{Interpretation and Practical Safeguards.}
-Equation~\eqref{eq:mi_rt_bound} shows that when the Generator $\phi = \Theta_0$ is frozen, maximizing the expected chemical reconstruction similarity $\mathbb{E}[S(x, x')]$ maximizes a rigorous lower bound on the molecule--text mutual information $I(X, Y; \theta)$ without requiring ground-truth reference captions. Two practical consequences follow directly from the proof: (i) keeping $\phi = \Theta_0$ frozen throughout Phase 2 ensures that $L$ and $H_{\max}$ remain constant during Captioner updates, preventing degenerate co-adaptation; and (ii) restricting $y$ to valid natural-language descriptions (enforced via an anti-SMILES-leakage check during reward computation) prevents the trivial shortcut of copying raw SMILES strings into $y$.
+Equations~\eqref{eq:mi_rt_bound} and~\eqref{eq:mi_greedy_bound} show that when the Generator $\phi = \Theta_0$ is frozen, maximizing the expected chemical reconstruction similarity $\mathbb{E}[S(x, \hat{x}(y))]$ maximizes a rigorous lower bound on $I(X, Y; \theta)$ without requiring reference captions. Two practical consequences follow directly: (i) keeping $\phi = \Theta_0$ frozen throughout Phase~2 ensures $L$ and $H_{\max}$ remain constant, preventing degenerate co-adaptation; and (ii) restricting captions to the natural-language domain $\mathcal{Y}_{\mathrm{NL}}$ (enforced via a zero-length-threshold anti-SMILES-leakage penalty $-0.5$) prevents trivial SMILES copying.
 
 \section{Reinforcement Learning Using Group Relative Policy Optimization}
 
@@ -175,8 +188,8 @@ The complete round-trip training procedure of RTMol is shown in Algorithm~\ref{a
 \paragraph{Training Frameworks and Backbones.}
 For decoder-only LLMs (\texttt{ChemDFM-v1.5-8B} and \texttt{Qwen3-8B}), we implement RTMol on top of the VERL library\footnote{\url{https://github.com/volcengine/verl}} with vLLM rollout acceleration. During Phase 2, the frozen Generator $\mathcal{G}_{\Theta_0}$ is served by a persistent vLLM inference engine (either on dedicated GPUs in multi-GPU setups or using vLLM sleep-mode on 2-GPU setups) with deterministic greedy decoding ($T=0.0$), eliminating repeated model reloading overhead. For \texttt{Qwen3-8B}, we use its non-thinking chat template (\texttt{<think>\textbackslash n\textbackslash n</think>}) to avoid verbose reasoning traces in structured SMILES/caption generation. For the encoder-decoder model \texttt{ChemT5-0.2B} (\nolinkurl{GT4SD/multitask-text-and-chemistry-t5-base-augm}), which is not natively supported by decoder-only VERL/vLLM pipelines, we implement an equivalent PyTorch sequence-to-sequence GRPO trainer following the exact same Algorithm~\ref{alg:rtmol} and reward formulation, using ChemT5's native task prefixes (``\emph{Caption the following SMILES:}'' and ``\emph{Write in SMILES the described molecule:}'').
 
-\paragraph{Hyper-parameters and Chemical Reward.}
-Default GRPO hyper-parameters used in RTMol are summarized in Table~\ref{tab:hparams}. For chemical similarity $S(x, x')$, valid RDKit-parsable predictions receive a composite reward combining validity, the average of MACCS, RDKit, and Morgan (ECFP4) Tanimoto similarities, connectivity exact match, and full isomeric exact match, whereas invalid SMILES receive a negative penalty ($-1.0$) and captions leaking raw SMILES syntax receive $-2.0$. In our unified open-source implementation, a 25\% generator replay ratio ($\lambda=0.25$) is used in Phase 2 to retain text-to-molecule accuracy while optimizing captioning.
+\paragraph{Hyper-parameters, Chemical Reward, and Data Isolation.}
+GRPO hyper-parameters used in RTMol are summarized in Table~\ref{tab:hparams}. For chemical similarity $S(x, x') \in [0, 1]$, valid single-token RDKit-parsable SMILES receive the exact normalized Paper Eq.~(7)--(8) score $S(x, x') = \frac{1}{4}(\mathrm{MACCS} + \mathrm{RDK} + \mathrm{Morgan}_{r=3} + \mathbb{I}[\mathrm{exact}])$, invalid outputs receive $0.0$, and captions violating the natural-language constraint (zero-length-threshold SMILES leakage check) receive $-0.5$. In Phase~2, a generator replay ratio $\lambda = 0.35$ is interleaved to preserve and enhance text-to-molecule accuracy while optimizing captioning. All training-time validation monitoring uses a disjoint dev split drawn from \texttt{validation.txt}; the ChEBI-100 test set and held-out 500-molecule validation set are strictly isolated until final post-training evaluation.
 
 \begin{table}[h]
   \centering
@@ -184,9 +197,9 @@ Default GRPO hyper-parameters used in RTMol are summarized in Table~\ref{tab:hpa
     \toprule
     Parameters & Value & Parameters & Value \\
     \midrule
-    Train batch size (8B / 0.2B) & 64--128 / 16 & KL loss coefficient $\beta$ & $10^{-3}$--$10^{-2}$ \\
-    PPO mini batch size & 32--64 & Learning rate (8B / 0.2B) & $10^{-6}$ / $2\times 10^{-5}$ \\
-    Rollout number $n$ (8B / 0.2B) & 16--32 / 8 & Generator replay ratio $\lambda$ & 0.25 \\
+    Train batch size (8B / 0.2B) & 64 / 32 & KL loss coefficient $\beta$ (8B / 0.2B) & $5\times 10^{-3}$ / $10^{-2}$ \\
+    PPO mini batch size & 32 & Learning rate (8B / 0.2B) & $10^{-6}$ / $2\times 10^{-5}$ \\
+    Rollout number $n$ (8B / 0.2B) & 16 / 8 & Generator replay ratio $\lambda$ & 0.35 \\
     \bottomrule
   \end{tabular}
   \caption{Hyper-parameters for RTMol GRPO training across decoder-only (8B) and encoder-decoder (0.2B) backbones.}

@@ -29,10 +29,10 @@ The core idea of RTMol is to use a single unified model to serve two complementa
 
 See [src/usage.md](src/usage.md) for complete setup, training, ablation, and evaluation instructions covering:
 
-- **Decoder-only LLMs (`ChemDFM-v1.5-8B`, `Qwen3-8B`)**: End-to-end multi-round closed-loop GRPO orchestrator (`src/run_roundtrip.sh`) built on VERL + vLLM with a decoupled persistent frozen Generator server (supporting both multi-GPU and 2-GPU vLLM sleep-mode), true MACCS + RDKit + Morgan multi-fingerprint rewards (`src/reward/rtmol_reward.py`), Anti-SMILES-Leakage guard, and 25% Generator replay.
-- **Encoder-decoder (`ChemT5-0.2B`)**: Equivalent PyTorch seq2seq GRPO trainer (`src/train_chemt5_rtmol.py`) using ChemT5's native task prefixes.
-- **Zero-leakage Data Preparation**: ChEBI-20/100 shard builder (`src/data_preprocess/prepare_rtmol_data.py`) and filtered external benchmarks `L+M-F` & `Mol-Instruct-F` (`src/data_preprocess/prepare_external_datasets.py`).
-- **Unified Evaluation & Ablations**: Standalone evaluator (`src/valid_final.py`) and built-in Table 4 reward/objective ablations (`RTMOL_REWARD_TYPE=chem | text | unidirectional`).
+- **Decoder-only LLMs (`ChemDFM-v1.5-8B`, `Qwen3-8B`)**: End-to-end multi-round closed-loop GRPO orchestrator (`src/run_roundtrip.sh`) built on VERL + vLLM with a decoupled persistent frozen Generator server (supporting both multi-GPU and 2-GPU vLLM sleep-mode), exact normalized Paper Eq. (7)–(8) multi-fingerprint chemical rewards (`src/reward/rtmol_reward.py`), zero-length-threshold Anti-SMILES-Leakage guard, and 35% Generator replay.
+- **Encoder-decoder (`ChemT5-0.2B`)**: Equivalent PyTorch seq2seq GRPO trainer (`src/train_chemt5_rtmol.py`) using ChemT5's native task prefixes with full per-sample `.xlsx` logging.
+- **Zero-leakage Data Preparation**: Strict train/dev/val/test ChEBI-20/100 shard builder (`src/data_preprocess/prepare_rtmol_data.py`) and filtered external benchmarks `L+M-F` & `Mol-Instruct-F` (`src/data_preprocess/prepare_external_datasets.py`).
+- **Unified Evaluation, Ablations & Statistical Audit**: Standalone evaluator (`src/valid_final.py`, including independent Table 3 `--mode direct_t2m`), equal-budget Table 4 ablations (`RTMOL_REWARD_TYPE=chem | text | unidirectional`), and paired statistical audit (`src/audit_tables.py`).
 
 ## How to Cite
 
